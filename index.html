@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Aurora Curling · 极光冰壶</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:linear-gradient(160deg,#07182e,#0b2c4a 55%,#123a5c);color:#eaf6ff;min-height:100vh}
+header{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;gap:10px;flex-wrap:wrap}
+h1{margin:0;font-size:24px;letter-spacing:1px}h1 span{color:#7fe3c3}
+#score{display:flex;gap:14px;align-items:center;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);border-radius:14px;padding:6px 14px;font-weight:700}
+.dot{display:inline-block;width:13px;height:13px;border-radius:50%;vertical-align:-2px;margin-right:5px;border:2px solid #fff}
+.red{background:#e63950}.blue{background:#2f7fe0}
+main{padding:0 12px}canvas{display:block;width:100%;height:auto;border-radius:16px;box-shadow:0 10px 34px rgba(0,0,0,.45);touch-action:none;background:#dff2fb}
+#bar{display:flex;gap:10px;align-items:center;padding:10px 4px;flex-wrap:wrap}
+#msg{flex:1;min-width:220px;font-size:16px}
+button{font-size:16px;font-weight:700;border:0;border-radius:12px;padding:12px 16px;background:#eaf6ff;color:#0b2c4a;cursor:pointer}
+button:active{transform:scale(.96)}#throwBtn{background:#ffb703}#sweepBtn{background:#7fe3c3}
+#controls{display:none}
+@media(max-width:700px){h1{font-size:19px}#score{font-size:13px;gap:8px;padding:5px 9px}
+#controls{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:4px 0 14px}
+#controls button{padding:16px 4px;font-size:17px}#bar button{display:none}#msg{font-size:15px}}
+</style></head><body>
+<header><h1>🥌 Aurora Curling <span>极光冰壶</span></h1>
+<div id="score"><span id="endInfo">第 1/4 局 END 1</span>
+<span><i class="dot red"></i>你 YOU <b id="scoreR">0</b> <span id="hammerR">🔨 HAMMER</span></span>
+<span><i class="dot blue"></i>电脑 CPU <b id="scoreB">0</b> <span id="hammerB"></span></span>
+<span id="stonesInfo"></span></div></header>
+<main><canvas id="cv" width="1280" height="600"></canvas>
+<div id="bar"><div id="msg"></div>
+<button id="curlBtn">旋向：右旋 ↻ (Q/E)</button><button id="throwBtn">按住蓄力 · 松开投壶 (空格)</button>
+<button id="sweepBtn">刷冰！按住 (S)</button><button id="newBtn">新比赛</button></div>
+<div id="controls">
+<button data-k="left">◀ 瞄准</button><button data-k="curl">旋向 ↻</button><button data-k="right">瞄准 ▶</button>
+<button data-k="power">蓄力投壶</button><button data-k="sweep">🧹 刷冰！</button><button data-k="new">新比赛</button></div>
+</main>
+<script>
+"use strict";
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const W=1280,H=600,TEE={x:1050,y:300},HACK={x:150,y:300},R=21,HOUSE=118;
+const HOG=430,BACK=1205,TOP=58,BOT=542;
+let stones=[],state='aim',end=1,totalEnds=4,score={red:0,blue:0},hammer='red',turn='red',thrown={red:0,blue:0};
+let angle=0,power=0,charging=false,curl=1,sweeping=false,moving=null,trail=[],particles=[],msg='',aiTimer=0,endTimer=0,shake=0;
+const $=id=>document.getElementById(id);
+function setMsg(t){msg=t;$('msg').textContent=t}
+function resetMatch(){stones=[];end=1;score={red:0,blue:0};hammer='red';startEnd()}
+function startEnd(){stones=[];thrown={red:0,blue:0};trail=[];turn=(hammer==='red'?'blue':'red');state='aim';angle=0;power=0;
+ setMsg(turn==='red'?'轮到你投壶：移动鼠标瞄准，按住空格/按钮蓄力，松开投出！':'电脑先投，稍等一下…');
+ if(turn==='blue')aiTimer=70;syncHud()}
+function syncHud(){$('endInfo').textContent=`第 ${end}/${totalEnds} 局 END ${end}`;
+ $('scoreR').textContent=score.red;$('scoreB').textContent=score.blue;
+ $('hammerR').textContent=hammer==='red'?'🔨 HAMMER':'';$('hammerB').textContent=hammer==='blue'?'🔨 HAMMER':'';
+ $('stonesInfo').textContent=`剩余壶 你 ${4-thrown.red} · CPU ${4-thrown.blue}`;
+ $('curlBtn').textContent=curl>0?'旋向：右旋 ↻ (Q/E)':'旋向：左旋 ↺ (Q/E)'}
+let AC=null;function beep(f,d,type){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();
+ const o=AC.createOscillator(),g=AC.createGain();o.type=type||'sine';o.frequency.value=f;
+ g.gain.setValueAtTime(0.08,AC.currentTime);g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+d);
+ o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
+function throwStone(team,ang,pow,spin){beep(320+pow*260,0.18,'triangle');
+ const sp=4.2+pow*7.4;
+ const s={x:HACK.x,y:HACK.y,vx:Math.cos(ang)*sp,vy:Math.sin(ang)*sp,team,spin,moving:true,rot:0};
+ stones.push(s);moving=s;thrown[team]++;state='moving';trail=[];syncHud();
+ setMsg(team==='red'?'壶滑出去啦！按住 S / 刷冰按钮刷冰，能让它滑得更远更直！':'电脑投壶啦，看它停在哪…')}
+function aiThrow(){
+ let tx=TEE.x+(Math.random()*70-35),ty=TEE.y+(Math.random()*90-45);
+ const mine=stones.filter(s=>s.team==='red'&&dist(s,TEE)<HOUSE).sort((a,b)=>dist(a,TEE)-dist(b,TEE))[0];
+ if(mine&&Math.random()<0.65){tx=mine.x;ty=mine.y}
+ const ang=Math.atan2(ty-HACK.y,tx-HACK.x)+(Math.random()*0.012-0.006);
+ const d=Math.hypot(tx-HACK.x,ty-HACK.y);
+ let pow=(Math.sqrt(2*0.045*d)-4.2)/7.4; if(mine&&tx===mine.x)pow+=0.16;
+ pow=Math.max(0.15,Math.min(0.97,pow+(Math.random()*0.05-0.025)));
+ throwStone('blue',ang,pow,Math.random()<0.5?1:-1)}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function physics(){
+ if(state!=='moving')return;
+ let any=false;
+ for(const s of stones){const sp=Math.hypot(s.vx,s.vy);if(sp<=0)continue;any=true;
+  const isMain=s===moving;
+  let fric=0.045; if(isMain&&sweeping)fric=0.02;
+  if(isMain&&sp>0.6){const lat=(sweeping?0.0035:0.009)*s.spin*(1.6-sp/12);
+   s.vx+=(-s.vy/sp)*lat*sp;s.vy+=(s.vx/sp)*lat*sp;
+   if(sweeping){trail.push({x:s.x+s.vx/sp*34,y:s.y+s.vy/sp*34,a:0.85});
+    for(let i=0;i<3;i++)particles.push({x:s.x+s.vx/sp*36+(Math.random()*36-18),y:s.y+s.vy/sp*36+(Math.random()*36-18),vx:Math.random()*2-1,vy:Math.random()*2-1,life:26})}}
+  const ns=Math.max(0,sp-fric); if(ns<0.035){s.vx=0;s.vy=0}else{s.vx*=ns/sp;s.vy*=ns/sp}
+  s.x+=s.vx;s.y+=s.vy;s.rot+=sp*0.02*s.spin;
+  if(s.y<TOP+R||s.y>BOT-R||s.x>BACK+R){s.out=true;s.vx=s.vy=0}}
+ for(let i=0;i<stones.length;i++)for(let j=i+1;j<stones.length;j++){
+  const a=stones[i],b=stones[j];if(a.out||b.out)continue;
+  let dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
+  if(d>0&&d<R*2){dx/=d;dy/=d;const push=(R*2-d)/2;a.x-=dx*push;a.y-=dy*push;b.x+=dx*push;b.y+=dy*push;
+   const p=(a.vx-b.vx)*dx+(a.vy-b.vy)*dy;
+   if(p>0){a.vx-=p*dx;a.vy-=p*dy;b.vx+=p*dx;b.vy+=p*dy;shake=Math.min(6,p*1.4);beep(140+p*60,0.09,'square');
+    for(let k=0;k<10;k++)particles.push({x:(a.x+b.x)/2,y:(a.y+b.y)/2,vx:Math.random()*4-2,vy:Math.random()*4-2,life:20})}}}
+ stones=stones.filter(s=>!s.out);
+ if(!any||stones.every(s=>Math.hypot(s.vx,s.vy)===0)){
+  if(moving&&moving.x<HOG&&stones.includes(moving)){stones=stones.filter(s=>s!==moving);setMsg('壶没过前掷线，被移走啦 🥺')}
+  moving=null;nextTurn()}}
+function nextTurn(){
+ if(thrown.red>=4&&thrown.blue>=4){scoreEnd();return}
+ turn=turn==='red'?'blue':'red';state='aim';angle=0;power=0;syncHud();
+ if(turn==='blue'){setMsg('轮到电脑投壶…');aiTimer=65}
+ else setMsg('轮到你啦：瞄准大本营，蓄力投壶！')}
+function scoreEnd(){
+ const inHouse=stones.filter(s=>dist(s,TEE)<=HOUSE+R).sort((a,b)=>dist(a,TEE)-dist(b,TEE));
+ let pts=0,winner=null;
+ if(inHouse.length){winner=inHouse[0].team;
+  for(const s of inHouse){if(s.team===winner)pts++;else break}
+  score[winner]+=pts}
+ state='endPause';endTimer=210;syncHud();
+ setMsg(winner?`第 ${end} 局结束：${winner==='red'?'你':'电脑'}得 ${pts} 分！`:`第 ${end} 局空白局，双方不得分。`);
+ if(winner)hammer=winner==='red'?'blue':'red'}
+function finishEndPause(){
+ if(end>=totalEnds){state='over';
+  setMsg(score.red>score.blue?`🏆 你赢啦！${score.red} : ${score.blue}，极光冰壶冠军！`:
+   score.red<score.blue?`电脑赢了 ${score.blue} : ${score.red}，再来一局报仇吧！`:`平局 ${score.red} : ${score.blue}，势均力敌！`);
+  return}
+ end++;startEnd()}
+function drawSheet(){
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#eaf7fd');g.addColorStop(.5,'#cfeaf8');g.addColorStop(1,'#e6f4fc');
+ ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ ctx.strokeStyle='rgba(90,160,210,.18)';ctx.lineWidth=1;
+ for(let x=30;x<W;x+=46){ctx.beginPath();ctx.moveTo(x,TOP);ctx.lineTo(x,BOT);ctx.stroke()}
+ for(let i=0;i<130;i++){ctx.fillStyle='rgba(255,255,255,.55)';
+  ctx.fillRect((i*173)%W,TOP+((i*97)%(BOT-TOP)),3,2)}
+ ctx.fillStyle='rgba(20,70,120,.10)';ctx.fillRect(0,0,W,TOP);ctx.fillRect(0,BOT,W,H-BOT);
+ ctx.fillStyle='#155e8a';ctx.font='bold 19px system-ui';ctx.fillText('❄ AURORA ICE ARENA · 极光冰场',26,36);
+ ctx.fillStyle='rgba(21,94,138,.75)';ctx.font='15px system-ui';
+ ctx.fillText('HACK 起掷器',HACK.x-42,BOT+32);ctx.fillText('HOG LINE 前掷线',HOG-58,BOT+32);
+ ctx.fillText('BACK LINE 后线',BACK-52,TOP-14);
+ ctx.strokeStyle='#d6455a';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(HOG,TOP);ctx.lineTo(HOG,BOT);ctx.stroke();
+ ctx.strokeStyle='#2f7fe0';ctx.beginPath();ctx.moveTo(BACK,TOP);ctx.lineTo(BACK,BOT);ctx.stroke();
+ ctx.strokeStyle='rgba(21,94,138,.45)';ctx.lineWidth=2;
+ ctx.beginPath();ctx.moveTo(60,TEE.y);ctx.lineTo(1240,TEE.y);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(TEE.x,TOP);ctx.lineTo(TEE.x,BOT);ctx.stroke();
+ const rings=[[HOUSE,'#2f7fe0'],[86,'#ffffff'],[54,'#e63950'],[24,'#ffffff']];
+ for(const[r,c]of rings){ctx.fillStyle=c;ctx.beginPath();ctx.arc(TEE.x,TEE.y,r,0,7);ctx.fill();
+  ctx.strokeStyle='rgba(20,70,120,.35)';ctx.lineWidth=2;ctx.stroke()}
+ ctx.fillStyle='#155e8a';ctx.font='bold 16px system-ui';ctx.fillText('HOUSE 大本营',TEE.x-52,TEE.y-HOUSE-14);
+ ctx.fillStyle='#33475c';ctx.fillRect(HACK.x-26,HACK.y-8,16,16);
+}
+function drawStone(s){
+ ctx.save();ctx.translate(s.x,s.y);
+ ctx.fillStyle='rgba(30,80,120,.28)';ctx.beginPath();ctx.ellipse(3,6,R,R*0.82,0,0,7);ctx.fill();
+ const g=ctx.createRadialGradient(-7,-8,3,0,0,R);g.addColorStop(0,'#ffffff');g.addColorStop(.55,'#cfd9e2');g.addColorStop(1,'#8fa3b5');
+ ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,R,0,7);ctx.fill();
+ ctx.strokeStyle='#5d7285';ctx.lineWidth=2;ctx.stroke();
+ ctx.fillStyle=s.team==='red'?'#e63950':'#2f7fe0';
+ ctx.beginPath();ctx.arc(0,0,13.5,0,7);ctx.fill();
+ ctx.rotate(s.rot);ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.lineCap='round';
+ ctx.beginPath();ctx.moveTo(-8,0);ctx.lineTo(8,0);ctx.stroke();
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,0,3.4,0,7);ctx.fill();ctx.restore()}
+function draw(){
+ ctx.save();if(shake>0){ctx.translate(Math.random()*shake-shake/2,Math.random()*shake-shake/2);shake*=0.82;if(shake<0.2)shake=0}
+ drawSheet();
+ for(const t of trail){ctx.fillStyle=`rgba(127,227,195,${t.a*0.5})`;
+  ctx.beginPath();ctx.ellipse(t.x,t.y,26,13,0,0,7);ctx.fill();t.a*=0.985}
+ trail=trail.filter(t=>t.a>0.04);
+ if(state==='aim'&&turn==='red'){
+  ctx.setLineDash([9,9]);ctx.strokeStyle='rgba(230,57,80,.85)';ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(HACK.x,HACK.y);
+  ctx.quadraticCurveTo(HACK.x+430,HACK.y+Math.tan(angle)*430+curl*36,
+   HACK.x+880,HACK.y+Math.tan(angle)*880+curl*130);ctx.stroke();ctx.setLineDash([]);
+  drawStone({x:HACK.x,y:HACK.y,team:'red',rot:0});
+  ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillRect(96,120,210,24);
+  ctx.fillStyle=power>0.82?'#e63950':power>0.55?'#ffb703':'#2fbf71';
+  ctx.fillRect(98,122,206*power,20);
+  ctx.fillStyle='#155e8a';ctx.font='bold 16px system-ui';
+  ctx.fillText(`力度 POWER ${Math.round(power*100)}%`,100,112);
+  ctx.fillText(curl>0?'右旋 ↻':'左旋 ↺',100,168)}
+ if(state==='aim'&&turn==='blue')drawStone({x:HACK.x,y:HACK.y,team:'blue',rot:0});
+ for(const s of stones)drawStone(s);
+ if(state==='moving'&&moving&&sweeping){
+  const sp=Math.hypot(moving.vx,moving.vy)||1,bx=moving.x+moving.vx/sp*46,by=moving.y+moving.vy/sp*46;
+  ctx.save();ctx.translate(bx,by);ctx.rotate(Math.atan2(moving.vy,moving.vx)+Math.sin(Date.now()/28)*0.55);
+  ctx.strokeStyle='#8a5a2b';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(42,-30);ctx.stroke();
+  ctx.fillStyle='#ffb703';ctx.fillRect(-7,-20,15,40);
+  ctx.strokeStyle='#e07b24';ctx.lineWidth=2;
+  for(let i=-18;i<=18;i+=6){ctx.beginPath();ctx.moveTo(7,i);ctx.lineTo(17,i+3);ctx.stroke()}
+  ctx.restore();
+  ctx.fillStyle='#0b7a5c';ctx.font='bold 22px system-ui';ctx.fillText('🧹 刷冰 SWEEP!',bx-58,by-48)}
+ for(const p of particles){ctx.fillStyle='rgba(255,255,255,.9)';ctx.fillRect(p.x,p.y,3,3);p.x+=p.vx;p.y+=p.vy;p.life--}
+ particles=particles.filter(p=>p.life>0);
+ const sorted=[...stones].filter(s=>dist(s,TEE)<=HOUSE+R).sort((a,b)=>dist(a,TEE)-dist(b,TEE));
+ if(sorted.length){ctx.fillStyle='rgba(11,44,74,.82)';ctx.beginPath();ctx.roundRect(TEE.x-112,TOP+8,224,34,10);ctx.fill();
+  ctx.fillStyle='#fff';ctx.font='bold 16px system-ui';
+  ctx.fillText(`当前领先：${sorted[0].team==='red'?'你 🔴':'电脑 🔵'}`,TEE.x-72,TOP+30)}
+ if(state==='over'||state==='endPause'){
+  ctx.fillStyle='rgba(7,24,46,.55)';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold 46px system-ui';
+  ctx.fillText(state==='over'?'🏆 比赛结束 FINAL':'局间结算',W/2,250);
+  ctx.font='bold 34px system-ui';ctx.fillText(`你 ${score.red} : ${score.blue} 电脑`,W/2,310);
+  ctx.font='20px system-ui';ctx.fillText(msg,W/2,356);ctx.textAlign='left'}
+ ctx.restore()}
+function loop(){
+ if(charging&&state==='aim'&&turn==='red')power=Math.min(1,power+0.011);
+ if(aiTimer>0&&--aiTimer===0&&state==='aim'&&turn==='blue')aiThrow();
+ if(state==='endPause'&&--endTimer===0)finishEndPause();
+ physics();draw();requestAnimationFrame(loop)}
+function aimFromEvent(e){const r=cv.getBoundingClientRect();
+ const x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height;
+ if(state==='aim'&&turn==='red')angle=Math.max(-0.22,Math.min(0.22,Math.atan2(y-HACK.y,Math.max(60,x-HACK.x))))}
+cv.addEventListener('pointermove',aimFromEvent);
+cv.addEventListener('pointerdown',e=>{aimFromEvent(e);if(state==='moving')sweeping=true});
+addEventListener('pointerup',()=>sweeping=false);
+function startCharge(){if(state==='aim'&&turn==='red'){charging=true;power=0}}
+function releaseCharge(){if(charging){charging=false;throwStone('red',angle,Math.max(0.12,power),curl);power=0}}
+const tb=$('throwBtn');tb.addEventListener('pointerdown',startCharge);tb.addEventListener('pointerup',releaseCharge);
+const sb=$('sweepBtn');sb.addEventListener('pointerdown',()=>sweeping=true);sb.addEventListener('pointerup',()=>sweeping=false);
+$('curlBtn').onclick=()=>{curl*=-1;syncHud()};
+$('newBtn').onclick=resetMatch;
+addEventListener('keydown',e=>{
+ if(e.code==='ArrowLeft'||e.code==='ArrowUp')angle=Math.max(-0.22,angle-0.008);
+ if(e.code==='ArrowRight'||e.code==='ArrowDown')angle=Math.min(0.22,angle+0.008);
+ if(e.code==='KeyQ'){curl=-1;syncHud()} if(e.code==='KeyE'){curl=1;syncHud()}
+ if(e.code==='Space'&&!e.repeat){e.preventDefault();startCharge()}
+ if(e.code==='KeyS')sweeping=true; if(e.code==='KeyR')resetMatch()});
+addEventListener('keyup',e=>{if(e.code==='Space')releaseCharge();if(e.code==='KeyS')sweeping=false});
+document.querySelectorAll('#controls button').forEach(b=>{
+ const k=b.dataset.k;
+ b.addEventListener('pointerdown',ev=>{ev.preventDefault();
+  if(k==='left')angle=Math.max(-0.22,angle-0.02);
+  if(k==='right')angle=Math.min(0.22,angle+0.02);
+  if(k==='curl'){curl*=-1;syncHud()}
+  if(k==='power')startCharge(); if(k==='sweep')sweeping=true; if(k==='new')resetMatch()});
+ b.addEventListener('pointerup',()=>{if(k==='power')releaseCharge();if(k==='sweep')sweeping=false})});
+/* deterministic screenshot scenes: ?shot=1..4 */
+const shot=new URLSearchParams(location.search).get('shot');
+function place(team,x,y,rot){stones.push({x,y,vx:0,vy:0,team,spin:1,rot:rot||0})}
+if(shot){end=2;score={red:2,blue:1};hammer='blue';thrown={red:2,blue:2};turn='red';state='aim';power=0.62;angle=-0.015;
+ if(shot==='1'){place('blue',1018,268,.6);place('red',1086,338,1.2);place('blue',930,392,.3);place('red',760,214,.9);
+  setMsg('第 2 局：瞄准大本营，按住蓄力，松开投壶！')}
+ if(shot==='2'){place('blue',1018,268,.6);place('red',1086,338,1.2);place('blue',930,392,.3);
+  const s={x:620,y:286,vx:5.4,vy:-0.5,team:'red',spin:1,rot:1.4};stones.push(s);moving=s;state='moving';sweeping=true;
+  for(let i=0;i<26;i++)trail.push({x:620-i*17,y:286+i*1.6+Math.sin(i)*7,a:0.9-i*0.028});
+  setMsg('刷冰！让壶滑得更远、更直 🧹')}
+ if(shot==='3'){place('red',1042,292,.4);place('blue',1078,330,1.1);place('red',1006,352,2);place('blue',1118,262,.8);
+  place('red',958,238,1.6);place('blue',920,408,.2);place('red',820,300,1);place('blue',700,196,.5);
+  thrown={red:4,blue:4};setMsg('大本营里红蓝壶贴身肉搏，离中心最近的得分！')}
+ if(shot==='4'){place('red',1042,292,.4);place('red',1006,352,2);place('blue',1078,330,1.1);place('blue',1118,262,.8);
+  score={red:4,blue:1};state='endPause';endTimer=99999;setMsg('第 2 局结束：你得 2 分！🔨 锤子转给电脑')}
+ syncHud()}
+else resetMatch();
+loop();
+</script></body></html>
